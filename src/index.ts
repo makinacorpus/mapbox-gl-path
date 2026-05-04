@@ -1003,6 +1003,9 @@ export default class MapboxPathControl implements IControl {
   }
 
   private updateSource(fireEvent: boolean = true): void {
+    if (!this.map) {
+      return;
+    }
     const data = this.getFeatureCollection();
     const isSourceLoaded = () =>
       this.map!.getSource(sourcePointAndLineId) &&
