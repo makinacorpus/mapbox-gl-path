@@ -6,8 +6,6 @@ import css from "rollup-plugin-css-only";
 import serve from "rollup-plugin-serve";
 import livereload from "rollup-plugin-livereload";
 
-const mapboxglToken = process.env.mapboxglToken;
-
 export default [
   {
     input: "src/index.ts",
@@ -26,11 +24,11 @@ export default [
           const meta = `<meta charset="utf-8">`;
           const title = `mapbox-gl-path`;
           const linkFavicon = `<link rel="shortcut icon" type="image/x-icon" href="https://makina-corpus.com/favicon.ico">`;
-          const linkMapbox = `<link href="https://api.mapbox.com/mapbox-gl-js/v1.12.0/mapbox-gl.css" rel="stylesheet" />`;
+          const linkMapbox = `<link href="https://unpkg.com/maplibre-gl@2.4.0/dist/maplibre-gl.css" rel="stylesheet" />`;
           const linkPage = `<link href="./mapbox-gl-path.css" rel="stylesheet" />`;
           const links = `${linkFavicon}${linkMapbox}${linkPage}`;
           const content = `<div id="map" style="width: 100vw; height: 100vh;"></div>`;
-          const scriptMapbox = `<script src="https://api.mapbox.com/mapbox-gl-js/v1.12.0/mapbox-gl.js"></script>`;
+          const scriptMapbox = `<script src="https://unpkg.com/maplibre-gl@2.4.0/dist/maplibre-gl.js"></script>`;
           const layersCustomisation = `{
             pointLayerList: [{
               paint: {
@@ -62,35 +60,41 @@ export default [
           }`;
           const featureCollection = `undefined`;
           const directionsThemes = `[
-            { theme: "cycling" }, 
-            { theme: "walking", selected: true }
-          ].map(({ theme, selected }, index) => ({
+            { theme: "car", name: "Voiture" }, 
+            { theme: "pedestrian", name: "Piéton", selected: true }
+          ].map(({ theme, name, selected }, index) => ({
             id: index,
-            name: "Mapbox "+theme,
+            name: "IGN " + name,
             selected,
-            getPathByCoordinates: async (coordinates) =>
-              await fetch(
-                'https://api.mapbox.com/directions/v5/mapbox/'+theme+'/'+coordinates.join(';')+'?geometries=geojson&overview=full&access_token=${mapboxglToken}',
+            getPathByCoordinates: async (coordinates) => {
+              const start = coordinates[0].join(',');
+              const end = coordinates[coordinates.length - 1].join(',');
+              return await fetch(
+                'https://data.geopf.fr/navigation/itineraire?resource=bdtopo-osrm&profile=' + theme + '&start=' + start + '&end=' + end,
                 {
                   method: "GET",
                   headers: { "Content-Type": "application/json" },
                 }
               )
               .then((response) => response.json())
-              .then((data) => data.code === "Ok"
-                    ? { coordinates: data.routes[0].geometry.coordinates, waypoints: { departure: data.waypoints[0].location, arrival: data.waypoints[1].location }}
+              .then((data) => data.geometry
+                    ? { 
+                        coordinates: data.geometry.coordinates, 
+                        waypoints: { 
+                          departure: data.start.split(',').map(Number), 
+                          arrival: data.end.split(',').map(Number) 
+                        }
+                      }
                     : undefined
-              )
+              );
+            }
           }))`;
           const scriptPage = `
             <script type="module">
               import MapboxPathControl from "./index.js";
-              mapboxgl.accessToken = "${mapboxglToken}";
-              var map = new mapboxgl.Map({ container: "map", style: "mapbox://styles/mapbox/streets-v11", center: [2.21, 46.22], zoom: 5 });
+              var map = new maplibregl.Map({ container: "map", style: "https://demotiles.maplibre.org/style.json", center: [2.21, 46.22], zoom: 5 });
               map.on('error', ({ error }) => {
-                // Invalid access token
                 console.error(error)
-                document.write(error.message)
               });
               window.mapboxPathControl = new MapboxPathControl({
                 layersCustomisation: ${layersCustomisation},
