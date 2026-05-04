@@ -44,4 +44,5 @@ export const defaultLocales = {
   "gl-pathControl.loopPoint": "Round trip",
   "gl-pathControl.oneWayPoint": "One way",
   "gl-pathControl.interactiveMode": "Edition mode",
+  "gl-pathControl.snapMode": "Snap to layer",
 };

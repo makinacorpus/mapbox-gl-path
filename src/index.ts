@@ -50,6 +50,7 @@ interface Parameters {
   translate: Function | undefined;
   useRightClickToHandleActionPanel: boolean | undefined;
   interactive?: boolean;
+  snapLayers?: string[];
 }
 
 interface LineStringify {
@@ -78,6 +79,9 @@ export default class MapboxPathControl implements IControl {
   private onContextMenuMapFunction = (event: MapMouseEvent) =>
     this.handleActionsPanel(event);
 
+  private onMouseMoveSnapFunction = (event: MapMouseEvent) =>
+    this.onMouseMoveSnap(event);
+
   private onMouseDownPointFunction = (event: MapMouseEvent) =>
     this.onMouseDownPoint(event);
 
@@ -101,12 +105,18 @@ export default class MapboxPathControl implements IControl {
   private selectedDirectionsTheme: DirectionsTheme | undefined;
   private themeSelectionType: ThemeSelectionType = "radioList";
   private isInteractive = true;
+  private snapLayers: string[] | undefined;
+  private isSnapping = false;
+  private isDragging = false;
 
   public enable(): void {
     if (!this.isInteractive) {
       this.isInteractive = true;
       if (this.map) {
         this.initializeEvents();
+        if (this.isSnapping) {
+          this.map.getCanvas().style.cursor = "not-allowed";
+        }
       }
     }
   }
@@ -116,6 +126,7 @@ export default class MapboxPathControl implements IControl {
       this.isInteractive = false;
       if (this.map) {
         this.removeEvents();
+        this.map.getCanvas().style.cursor = "";
       }
     }
   }
@@ -131,9 +142,11 @@ export default class MapboxPathControl implements IControl {
         translate,
         useRightClickToHandleActionPanel,
         interactive = true,
+        snapLayers,
       } = parameters;
 
       this.isInteractive = interactive;
+      this.snapLayers = snapLayers;
 
       this.translate = translate || translateMock(defaultLocales);
 
@@ -207,6 +220,29 @@ export default class MapboxPathControl implements IControl {
     });
 
     pathControlContainer.append(btnEdit);
+
+    if (this.snapLayers && this.snapLayers.length > 0) {
+      const btnSnap = createElement("button", {
+        className: `mapboxgl-ctrl-icon mapbox-gl-path-btn-snap`,
+        title: this.translate("gl-pathControl.snapMode"),
+        textContent: "🧲",
+        onclick: () => {
+          this.isSnapping = !this.isSnapping;
+          if (this.isSnapping) {
+            btnSnap.classList.add("mapbox-gl-path-active");
+            if (this.map && this.isInteractive) {
+              this.map.getCanvas().style.cursor = "not-allowed";
+            }
+          } else {
+            btnSnap.classList.remove("mapbox-gl-path-active");
+            if (this.map && this.isInteractive) {
+              this.map.getCanvas().style.cursor = "";
+            }
+          }
+        },
+      });
+      pathControlContainer.append(btnSnap);
+    }
 
     if (this.directionsThemes && this.directionsThemes.length > 0) {
       const themeButtons: HTMLButtonElement[] = [];
@@ -346,9 +382,13 @@ export default class MapboxPathControl implements IControl {
     this.map!.on("mouseenter", betweenPointsLineLayerId, () =>
       this.handleMapCursor("pointer")
     );
-    this.map!.on("mouseleave", betweenPointsLineLayerId, () =>
-      this.handleMapCursor("")
-    );
+    this.map!.on("mouseleave", betweenPointsLineLayerId, () => {
+      if (!this.isSnapping) this.handleMapCursor("");
+    });
+    
+    if (this.snapLayers && this.snapLayers.length > 0) {
+      this.map!.on("mousemove", this.onMouseMoveSnapFunction);
+    }
   }
 
   private removeEvents(): void {
@@ -360,6 +400,9 @@ export default class MapboxPathControl implements IControl {
       pointCircleLayerId,
       this.onMouseDownPointFunction
     );
+    if (this.snapLayers && this.snapLayers.length > 0) {
+      this.map!.off("mousemove", this.onMouseMoveSnapFunction);
+    }
   }
 
   private async drawNewLine(
@@ -389,7 +432,30 @@ export default class MapboxPathControl implements IControl {
   }
 
   private handleMapCursor(cursor: string): void {
-    this.map!.getCanvas().style.cursor = cursor;
+    if (this.map) {
+      this.map.getCanvas().style.cursor = cursor;
+    }
+  }
+
+  private onMouseMoveSnap(event: MapMouseEvent): void {
+    if (!this.isSnapping || this.isDragging) return;
+
+    const interactiveFeatures = this.map!.queryRenderedFeatures(event.point, {
+      layers: [pointCircleLayerId, betweenPointsLineLayerId],
+    });
+    if (interactiveFeatures.length > 0) {
+      this.handleMapCursor("pointer");
+      return;
+    }
+
+    const snapFeatures = this.map!.queryRenderedFeatures(event.point, {
+      layers: this.snapLayers,
+    });
+    if (snapFeatures.length > 0) {
+      this.handleMapCursor("crosshair");
+    } else {
+      this.handleMapCursor("not-allowed");
+    }
   }
 
   private async onClickMapEnqueue(event: MapMouseEvent): Promise<void> {
@@ -427,7 +493,32 @@ export default class MapboxPathControl implements IControl {
       return;
     }
 
-    const newPointCoordinates = event.lngLat.toArray();
+    let newPointCoordinates = event.lngLat.toArray();
+
+    if (this.isSnapping && this.snapLayers && this.snapLayers.length > 0) {
+      const snapFeatures = this.map!.queryRenderedFeatures(event.point, {
+        layers: this.snapLayers,
+      });
+
+      if (snapFeatures.length === 0) {
+        return;
+      }
+
+      const snappedFeature = snapFeatures[0];
+      if (
+        snappedFeature.geometry.type === "LineString" ||
+        snappedFeature.geometry.type === "MultiLineString"
+      ) {
+        const pointHovered = point(newPointCoordinates);
+        const snappedPoint = nearestPointOnLine(
+          snappedFeature as any,
+          pointHovered
+        );
+        if (snappedPoint) {
+          newPointCoordinates = snappedPoint.geometry.coordinates;
+        }
+      }
+    }
 
     if (this.isLoopTrail) {
       const newPoint: Feature<Point> = point(newPointCoordinates);
@@ -514,6 +605,13 @@ export default class MapboxPathControl implements IControl {
       }
     );
 
+    const isSnapAuthorized =
+      !this.isSnapping ||
+      (this.snapLayers &&
+        this.map!.queryRenderedFeatures(event.point, {
+          layers: this.snapLayers,
+        }).length > 0);
+
     if (referencePointsUnderMouse.length > 0) {
       const deleteButton = createElement("button", {
         className: "mapbox-gl-path-popup-button mapbox-gl-path-popup-delete",
@@ -540,12 +638,14 @@ export default class MapboxPathControl implements IControl {
                   "mapbox-gl-path-popup-button mapbox-gl-path-popup-oneWay",
                 onclick: () => this.setOneWayTrail(),
                 textContent: this.translate("gl-pathControl.oneWayPoint"),
+                disabled: !isSnapAuthorized,
               }
             : {
                 className:
                   "mapbox-gl-path-popup-button mapbox-gl-path-popup-loop",
                 onclick: () => this.setLoopTrail(),
                 textContent: this.translate("gl-pathControl.loopPoint"),
+                disabled: !isSnapAuthorized,
               }
         );
         actionsPanelContainer.append(loopOrOneWayButton);
@@ -560,11 +660,19 @@ export default class MapboxPathControl implements IControl {
   }
 
   private handleActionsPanelMenuLine(event: MapMouseEvent): void {
+    const isSnapAuthorized =
+      !this.isSnapping ||
+      (this.snapLayers &&
+        this.map!.queryRenderedFeatures(event.point, {
+          layers: this.snapLayers,
+        }).length > 0);
+
     const createPointOnLineButton = createElement("button", {
       className:
         "mapbox-gl-path-popup-button mapbox-gl-path-popup-createPointOnLine",
       onclick: () => this.createNewPointOnLine(event),
       textContent: this.translate("gl-pathControl.createPoint"),
+      disabled: !isSnapAuthorized,
     });
 
     const createIntermediatePointOnLineButton = createElement("button", {
@@ -572,6 +680,7 @@ export default class MapboxPathControl implements IControl {
         "mapbox-gl-path-popup-button mapbox-gl-path-popup-createIntermediatePointOnLine",
       onclick: () => this.createIntermediatePointOnLine(event),
       textContent: this.translate("gl-pathControl.createIntermediatePoint"),
+      disabled: !isSnapAuthorized,
     });
 
     const lineUnderMouse = this.map!.queryRenderedFeatures(event.point, {
@@ -618,6 +727,7 @@ export default class MapboxPathControl implements IControl {
     );
 
     if (referencePointsUnderMouse.length > 0) {
+      this.isDragging = true;
       this.handleMapCursor("grab");
       this.selectedReferencePointIndex = referencePointsUnderMouse[0].properties!.index;
       this.map!.on("mousemove", this.onMovePointFunction);
@@ -684,14 +794,41 @@ export default class MapboxPathControl implements IControl {
   }
 
   private onMovePoint(event: MapMouseEvent): void {
-    const eventCoordinates = event.lngLat.toArray();
+    let eventCoordinates = event.lngLat.toArray();
+
+    if (this.isSnapping && this.snapLayers && this.snapLayers.length > 0) {
+      const snapFeatures = this.map!.queryRenderedFeatures(event.point, {
+        layers: this.snapLayers,
+      });
+
+      if (snapFeatures.length === 0) {
+        return;
+      }
+
+      const snappedFeature = snapFeatures[0];
+      if (
+        snappedFeature.geometry.type === "LineString" ||
+        snappedFeature.geometry.type === "MultiLineString"
+      ) {
+        const pointHovered = point(eventCoordinates);
+        const snappedPoint = nearestPointOnLine(
+          snappedFeature as any,
+          pointHovered
+        );
+        if (snappedPoint) {
+          eventCoordinates = snappedPoint.geometry.coordinates;
+        }
+      }
+    }
+
     this.movePointHandler(eventCoordinates);
     this.updateSource();
   }
 
   private onUpPoint(): void {
+    this.isDragging = false;
     this.map!.off("mousemove", this.onMovePointFunction);
-    this.handleMapCursor("grab");
+    this.handleMapCursor(this.isSnapping ? "crosshair" : "grab");
   }
 
   private createNewPointAndLine(
