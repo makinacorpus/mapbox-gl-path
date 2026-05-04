@@ -51,6 +51,7 @@ interface Parameters {
   useRightClickToHandleActionPanel: boolean | undefined;
   interactive?: boolean;
   snapLayers?: string[];
+  snapMinZoom?: number;
 }
 
 interface LineStringify {
@@ -106,15 +107,20 @@ export default class MapboxPathControl implements IControl {
   private themeSelectionType: ThemeSelectionType = "radioList";
   private isInteractive = true;
   private snapLayers: string[] | undefined;
+  private snapMinZoom: number = 12;
   private isSnapping = false;
   private isDragging = false;
+
+  private get isSnappingModeEnabled(): boolean {
+    return this.isSnapping && this.map !== undefined && this.map.getZoom() >= this.snapMinZoom;
+  }
 
   public enable(): void {
     if (!this.isInteractive) {
       this.isInteractive = true;
       if (this.map) {
         this.initializeEvents();
-        if (this.isSnapping) {
+        if (this.isSnappingModeEnabled) {
           this.map.getCanvas().style.cursor = "not-allowed";
         }
       }
@@ -143,10 +149,14 @@ export default class MapboxPathControl implements IControl {
         useRightClickToHandleActionPanel,
         interactive = true,
         snapLayers,
+        snapMinZoom,
       } = parameters;
 
       this.isInteractive = interactive;
       this.snapLayers = snapLayers;
+      if (snapMinZoom !== undefined) {
+        this.snapMinZoom = snapMinZoom;
+      }
 
       this.translate = translate || translateMock(defaultLocales);
 
@@ -230,7 +240,7 @@ export default class MapboxPathControl implements IControl {
           this.isSnapping = !this.isSnapping;
           if (this.isSnapping) {
             btnSnap.classList.add("mapbox-gl-path-active");
-            if (this.map && this.isInteractive) {
+            if (this.map && this.isInteractive && this.isSnappingModeEnabled) {
               this.map.getCanvas().style.cursor = "not-allowed";
             }
           } else {
@@ -383,7 +393,7 @@ export default class MapboxPathControl implements IControl {
       this.handleMapCursor("pointer")
     );
     this.map!.on("mouseleave", betweenPointsLineLayerId, () => {
-      if (!this.isSnapping) this.handleMapCursor("");
+      if (!this.isSnappingModeEnabled) this.handleMapCursor("");
     });
     
     if (this.snapLayers && this.snapLayers.length > 0) {
@@ -438,7 +448,7 @@ export default class MapboxPathControl implements IControl {
   }
 
   private onMouseMoveSnap(event: MapMouseEvent): void {
-    if (!this.isSnapping || this.isDragging) return;
+    if (!this.isSnappingModeEnabled || this.isDragging) return;
 
     const interactiveFeatures = this.map!.queryRenderedFeatures(event.point, {
       layers: [pointCircleLayerId, betweenPointsLineLayerId],
@@ -495,7 +505,7 @@ export default class MapboxPathControl implements IControl {
 
     let newPointCoordinates = event.lngLat.toArray();
 
-    if (this.isSnapping && this.snapLayers && this.snapLayers.length > 0) {
+    if (this.isSnappingModeEnabled && this.snapLayers && this.snapLayers.length > 0) {
       const snapFeatures = this.map!.queryRenderedFeatures(event.point, {
         layers: this.snapLayers,
       });
@@ -606,7 +616,7 @@ export default class MapboxPathControl implements IControl {
     );
 
     const isSnapAuthorized =
-      !this.isSnapping ||
+      !this.isSnappingModeEnabled ||
       (this.snapLayers &&
         this.map!.queryRenderedFeatures(event.point, {
           layers: this.snapLayers,
@@ -661,7 +671,7 @@ export default class MapboxPathControl implements IControl {
 
   private handleActionsPanelMenuLine(event: MapMouseEvent): void {
     const isSnapAuthorized =
-      !this.isSnapping ||
+      !this.isSnappingModeEnabled ||
       (this.snapLayers &&
         this.map!.queryRenderedFeatures(event.point, {
           layers: this.snapLayers,
@@ -796,7 +806,7 @@ export default class MapboxPathControl implements IControl {
   private onMovePoint(event: MapMouseEvent): void {
     let eventCoordinates = event.lngLat.toArray();
 
-    if (this.isSnapping && this.snapLayers && this.snapLayers.length > 0) {
+    if (this.isSnappingModeEnabled && this.snapLayers && this.snapLayers.length > 0) {
       const snapFeatures = this.map!.queryRenderedFeatures(event.point, {
         layers: this.snapLayers,
       });
@@ -828,7 +838,7 @@ export default class MapboxPathControl implements IControl {
   private onUpPoint(): void {
     this.isDragging = false;
     this.map!.off("mousemove", this.onMovePointFunction);
-    this.handleMapCursor(this.isSnapping ? "crosshair" : "grab");
+    this.handleMapCursor(this.isSnappingModeEnabled ? "crosshair" : "grab");
   }
 
   private createNewPointAndLine(
