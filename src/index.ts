@@ -17,7 +17,7 @@ import {
   phantomJunctionLineLayerId,
 } from "./source-and-layers";
 import { translateMock, defaultLocales } from "./i18n";
-import { createElement, selectThemesElement } from "./utils";
+import { createElement } from "./utils";
 import "./mapbox-gl-path.css";
 
 export interface DirectionsTheme {
@@ -49,6 +49,7 @@ interface Parameters {
   themeSelectionType: ThemeSelectionType | undefined;
   translate: Function | undefined;
   useRightClickToHandleActionPanel: boolean | undefined;
+  interactive?: boolean;
 }
 
 interface LineStringify {
@@ -99,6 +100,25 @@ export default class MapboxPathControl implements IControl {
   private directionsThemes: DirectionsTheme[] | undefined;
   private selectedDirectionsTheme: DirectionsTheme | undefined;
   private themeSelectionType: ThemeSelectionType = "radioList";
+  private isInteractive = true;
+
+  public enable(): void {
+    if (!this.isInteractive) {
+      this.isInteractive = true;
+      if (this.map) {
+        this.initializeEvents();
+      }
+    }
+  }
+
+  public disable(): void {
+    if (this.isInteractive) {
+      this.isInteractive = false;
+      if (this.map) {
+        this.removeEvents();
+      }
+    }
+  }
 
   constructor(parameters: Parameters | undefined) {
     if (parameters) {
@@ -110,7 +130,10 @@ export default class MapboxPathControl implements IControl {
         themeSelectionType,
         translate,
         useRightClickToHandleActionPanel,
+        interactive = true,
       } = parameters;
+
+      this.isInteractive = interactive;
 
       this.translate = translate || translateMock(defaultLocales);
 
@@ -165,51 +188,71 @@ export default class MapboxPathControl implements IControl {
 
   private createUI(): HTMLDivElement {
     const pathControlContainer = document.createElement("div");
+    pathControlContainer.className = "mapboxgl-ctrl mapboxgl-ctrl-group";
+
+    const btnEdit = createElement("button", {
+      className: `mapboxgl-ctrl-icon mapbox-gl-path-btn-edit ${
+        this.isInteractive ? "mapbox-gl-path-active" : ""
+      }`,
+      title: this.translate("gl-pathControl.interactiveMode"),
+      onclick: () => {
+        if (this.isInteractive) {
+          this.disable();
+          btnEdit.classList.remove("mapbox-gl-path-active");
+        } else {
+          this.enable();
+          btnEdit.classList.add("mapbox-gl-path-active");
+        }
+      },
+    });
+
+    pathControlContainer.append(btnEdit);
 
     if (this.directionsThemes && this.directionsThemes.length > 0) {
-      const hasSelectedDirectionThemes = this.directionsThemes.some(
-        ({ selected }) => selected === true
-      );
-      pathControlContainer.className = "mapbox-gl-path-container";
-      const pathControlCheckbox = createElement("input", {
-        className: "mapbox-gl-path-theme-selection__checkbox",
-        id: "checkbox-path",
-        onchange: (event: { target: HTMLInputElement }) =>
-          (this.isFollowingDirections = event.target.checked),
-        type: "checkbox",
-      });
-      if (hasSelectedDirectionThemes) {
-        pathControlCheckbox.setAttribute(
-          "checked",
-          hasSelectedDirectionThemes.toString()
-        );
-        this.isFollowingDirections = true;
-      }
+      const themeButtons: HTMLButtonElement[] = [];
 
-      const pathControlLabel = createElement("label", {
-        className: "mapbox-gl-path-theme-selection__checkbox-label",
-        htmlFor: "checkbox-path",
-        textContent: this.translate("gl-pathControl.followDirection"),
-      });
+      this.directionsThemes.forEach((theme) => {
+        let icon = "〰️";
+        const themeName = theme.name.toLowerCase();
+        if (themeName.includes("voiture") || themeName.includes("car"))
+          icon = "🚗";
+        if (themeName.includes("piéton") || themeName.includes("walk"))
+          icon = "🚶";
+        if (themeName.includes("vélo") || themeName.includes("cycl"))
+          icon = "🚴";
 
-      const pathControlSelect = selectThemesElement({
-        props: {
-          onchange: (event: { target: HTMLSelectElement }) => {
-            this.selectedDirectionsTheme = this.directionsThemes?.find(
-              (directionsTheme) =>
-                directionsTheme.id === Number(event.target.value)
-            );
+        const btnTheme = createElement("button", {
+          className: `mapboxgl-ctrl-icon mapbox-gl-path-btn-theme`,
+          title: theme.name,
+          textContent: icon,
+          onclick: () => {
+            if (
+              this.isFollowingDirections &&
+              this.selectedDirectionsTheme?.id === theme.id
+            ) {
+              this.isFollowingDirections = false;
+              btnTheme.classList.remove("mapbox-gl-path-active");
+            } else {
+              themeButtons.forEach((b) =>
+                b.classList.remove("mapbox-gl-path-active")
+              );
+              this.isFollowingDirections = true;
+              this.selectedDirectionsTheme = theme;
+              btnTheme.classList.add("mapbox-gl-path-active");
+            }
           },
-        },
-        themes: this.directionsThemes,
-        themeSelectionType: this.themeSelectionType,
-      });
+        });
 
-      pathControlContainer.append(
-        pathControlCheckbox,
-        pathControlLabel,
-        pathControlSelect
-      );
+        if (
+          this.isFollowingDirections &&
+          this.selectedDirectionsTheme?.id === theme.id
+        ) {
+          btnTheme.classList.add("mapbox-gl-path-active");
+        }
+
+        themeButtons.push(btnTheme as HTMLButtonElement);
+        pathControlContainer.append(btnTheme);
+      });
     }
 
     return pathControlContainer;
@@ -217,7 +260,9 @@ export default class MapboxPathControl implements IControl {
 
   private configureMap = (): void => {
     this.initializeSourceAndLayers();
-    this.initializeEvents();
+    if (this.isInteractive) {
+      this.initializeEvents();
+    }
 
     if (this.referencePoints.length > 0) {
       this.updateSource();

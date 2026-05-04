@@ -43,4 +43,5 @@ export const defaultLocales = {
   "gl-pathControl.deletePoint": "Delete point",
   "gl-pathControl.loopPoint": "Round trip",
   "gl-pathControl.oneWayPoint": "One way",
+  "gl-pathControl.interactiveMode": "Edition mode",
 };
