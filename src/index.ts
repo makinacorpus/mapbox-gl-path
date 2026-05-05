@@ -50,6 +50,10 @@ interface Parameters {
   interactive?: boolean;
   snapLayers?: string[];
   snapMinZoom?: number;
+  defaultSnapping?: boolean;
+  showSnapControl?: boolean;
+  defaultRouting?: boolean;
+  showDirectionsControl?: boolean;
 }
 
 interface LineStringify {
@@ -113,6 +117,8 @@ export default class MapboxPathControl implements IControl {
   private snapLayers: string[] | undefined;
   private snapMinZoom: number = 12;
   private isSnapping = false;
+  private showSnapControl = true;
+  private showDirectionsControl = true;
   private isDragging = false;
 
   public enable(): void {
@@ -153,6 +159,10 @@ export default class MapboxPathControl implements IControl {
         interactive = true,
         snapLayers,
         snapMinZoom,
+        defaultSnapping = false,
+        showSnapControl = true,
+        defaultRouting = false,
+        showDirectionsControl = true,
       } = parameters;
 
       this.isInteractive = interactive;
@@ -160,6 +170,10 @@ export default class MapboxPathControl implements IControl {
       if (snapMinZoom !== undefined) {
         this.snapMinZoom = snapMinZoom;
       }
+      this.isSnapping = defaultSnapping;
+      this.showSnapControl = showSnapControl;
+      this.isFollowingDirections = defaultRouting;
+      this.showDirectionsControl = showDirectionsControl;
 
       this.translate = translate || translateMock(defaultLocales);
 
@@ -230,9 +244,11 @@ export default class MapboxPathControl implements IControl {
 
     pathControlContainer.append(btnEdit);
 
-    if (this.snapLayers && this.snapLayers.length > 0) {
+    if (this.snapLayers && this.snapLayers.length > 0 && this.showSnapControl) {
       const btnSnap = createElement("button", {
-        className: `mapboxgl-ctrl-icon mapbox-gl-path-btn-snap`,
+        className: `mapboxgl-ctrl-icon mapbox-gl-path-btn-snap ${
+          this.isSnapping ? "mapbox-gl-path-active" : ""
+        }`,
         title: this.translate("gl-pathControl.snapMode"),
         textContent: "🧲",
         onclick: () => {
@@ -257,7 +273,7 @@ export default class MapboxPathControl implements IControl {
       pathControlContainer.append(btnSnap);
     }
 
-    if (this.directionsThemes && this.directionsThemes.length > 0) {
+    if (this.directionsThemes && this.directionsThemes.length > 0 && this.showDirectionsControl) {
       const themeButtons: HTMLButtonElement[] = [];
 
       this.directionsThemes.forEach((theme) => {

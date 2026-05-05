@@ -92,16 +92,83 @@ export default [
           const scriptPage = `
             <script type="module">
               import MapboxPathControl from "./index.js";
-              var map = new maplibregl.Map({ container: "map", style: "https://demotiles.maplibre.org/style.json", center: [2.21, 46.22], zoom: 5 });
+              var map = new maplibregl.Map({ container: "map", style: "https://demotiles.maplibre.org/style.json", center: [2.21, 46.22], zoom: 5, maxZoom: 20 });
               map.on('error', ({ error }) => {
                 console.error(error)
               });
-              window.mapboxPathControl = new MapboxPathControl({
-                layersCustomisation: ${layersCustomisation},
-                featureCollection: ${featureCollection},
-                directionsThemes: ${directionsThemes},
+              map.on('load', () => {
+                map.addSource('france-lines', {
+                  type: 'geojson',
+                  data: {
+                    type: 'FeatureCollection',
+                    features: [
+                      {
+                        type: 'Feature',
+                        properties: { id: 1, name: 'Paris-Lyon-Marseille' },
+                        geometry: {
+                          type: 'LineString',
+                          coordinates: [[2.35, 48.85], [4.83, 45.76], [5.36, 43.29]]
+                        }
+                      },
+                      {
+                        type: 'Feature',
+                        properties: { id: 2, name: 'Paris-Bordeaux-Toulouse' },
+                        geometry: {
+                          type: 'LineString',
+                          coordinates: [[2.35, 48.85], [-0.57, 44.83], [1.44, 43.60]]
+                        }
+                      },
+                      {
+                        type: 'Feature',
+                        properties: { id: 3, name: 'Paris-Strasbourg' },
+                        geometry: {
+                          type: 'LineString',
+                          coordinates: [[2.35, 48.85], [7.75, 48.57]]
+                        }
+                      }
+                    ]
+                  }
+                });
+                map.addLayer({
+                  id: 'france-lines-layer',
+                  type: 'line',
+                  source: 'france-lines',
+                  layout: {
+                    'line-join': 'round',
+                    'line-cap': 'round'
+                  },
+                  paint: {
+                    'line-color': '#ff0000',
+                    'line-width': 4,
+                    'line-opacity': 0.5
+                  }
+                });
               });
-              map.addControl(window.mapboxPathControl);
+
+              
+              window.mapboxPathControl = new MapboxPathControl({
+                // --- Core Data ---
+                layersCustomisation: ${layersCustomisation}, // Custom styling for the drawn lines and points
+                featureCollection: ${featureCollection},     // Load an existing GeoJSON path into the plugin
+                directionsThemes: ${directionsThemes},       // Array of routing providers (Car, Pedestrian, etc.)
+                
+                // --- Core Configuration ---
+                // interactive: true,                        // Enable interactive mode (editing) by default
+                // useRightClickToHandleActionPanel: false,  // Open popup on right click instead of left click
+                // translate: (text) => text,                // Custom translation function
+                // lineString: undefined,                    // Initialize with a single LineString instead of FeatureCollection
+                
+                // --- Snapping Configuration ---
+                snapLayers: ['france-lines-layer'],          // Layers to snap points to
+                // snapMinZoom: 12,                           // Minimum zoom level required for snapping to work
+                defaultSnapping: true,                       // Start with snapping enabled by default
+                showSnapControl: false,                      // Show the magnet toggle button in the UI
+                
+                // --- Routing Configuration ---
+                defaultRouting: true,                        // Start with directions (routing) enabled by default
+                showDirectionsControl: false,                // Show the routing mode toggle buttons in the UI
+              });
+              map.addControl(window.mapboxPathControl, 'top-left');
             </script>
             `;
           const scripts = `${scriptMapbox}${scriptPage}`;
