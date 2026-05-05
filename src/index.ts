@@ -39,14 +39,12 @@ interface Waypoints {
   arrival: number[];
 }
 
-export type ThemeSelectionType = "select" | "radioList";
 
 interface Parameters {
   layersCustomisation: LayersCustomisation | undefined;
   featureCollection: GeoJSON.FeatureCollection<GeoJSON.Geometry> | undefined;
   lineString: GeoJSON.Feature<LineString> | undefined;
   directionsThemes: DirectionsTheme[] | undefined;
-  themeSelectionType: ThemeSelectionType | undefined;
   translate: Function | undefined;
   useRightClickToHandleActionPanel: boolean | undefined;
   interactive?: boolean;
@@ -104,24 +102,30 @@ export default class MapboxPathControl implements IControl {
   private layersCustomisation: LayersCustomisation | undefined;
   private directionsThemes: DirectionsTheme[] | undefined;
   private selectedDirectionsTheme: DirectionsTheme | undefined;
-  private themeSelectionType: ThemeSelectionType = "radioList";
   private isInteractive = true;
+
+  private getBBox(point: mapboxgl.Point, tolerance: number = 10): [mapboxgl.PointLike, mapboxgl.PointLike] {
+    return [
+      [point.x - tolerance, point.y - tolerance],
+      [point.x + tolerance, point.y + tolerance]
+    ];
+  }
   private snapLayers: string[] | undefined;
   private snapMinZoom: number = 12;
   private isSnapping = false;
   private isDragging = false;
-
-  private get isSnappingModeEnabled(): boolean {
-    return this.isSnapping && this.map !== undefined && this.map.getZoom() >= this.snapMinZoom;
-  }
 
   public enable(): void {
     if (!this.isInteractive) {
       this.isInteractive = true;
       if (this.map) {
         this.initializeEvents();
-        if (this.isSnappingModeEnabled) {
-          this.map.getCanvas().style.cursor = "not-allowed";
+        if (this.isSnapping) {
+          if (this.map.getZoom() < this.snapMinZoom) {
+            this.map.getCanvas().style.cursor = "not-allowed";
+          } else {
+            this.map.getCanvas().style.cursor = "crosshair";
+          }
         }
       }
     }
@@ -144,7 +148,6 @@ export default class MapboxPathControl implements IControl {
         layersCustomisation,
         featureCollection,
         lineString,
-        themeSelectionType,
         translate,
         useRightClickToHandleActionPanel,
         interactive = true,
@@ -168,10 +171,6 @@ export default class MapboxPathControl implements IControl {
       }
 
       this.layersCustomisation = layersCustomisation;
-
-      if (themeSelectionType) {
-        this.themeSelectionType = themeSelectionType;
-      }
 
       this.useRightClickToHandleActionPanel = Boolean(
         useRightClickToHandleActionPanel
@@ -240,8 +239,12 @@ export default class MapboxPathControl implements IControl {
           this.isSnapping = !this.isSnapping;
           if (this.isSnapping) {
             btnSnap.classList.add("mapbox-gl-path-active");
-            if (this.map && this.isInteractive && this.isSnappingModeEnabled) {
-              this.map.getCanvas().style.cursor = "not-allowed";
+            if (this.map && this.isInteractive) {
+              if (this.map.getZoom() < this.snapMinZoom) {
+                this.map.getCanvas().style.cursor = "not-allowed";
+              } else {
+                this.map.getCanvas().style.cursor = "crosshair";
+              }
             }
           } else {
             btnSnap.classList.remove("mapbox-gl-path-active");
@@ -393,7 +396,7 @@ export default class MapboxPathControl implements IControl {
       this.handleMapCursor("pointer")
     );
     this.map!.on("mouseleave", betweenPointsLineLayerId, () => {
-      if (!this.isSnappingModeEnabled) this.handleMapCursor("");
+      if (!this.isSnapping) this.handleMapCursor("");
     });
     
     if (this.snapLayers && this.snapLayers.length > 0) {
@@ -448,7 +451,12 @@ export default class MapboxPathControl implements IControl {
   }
 
   private onMouseMoveSnap(event: MapMouseEvent): void {
-    if (!this.isSnappingModeEnabled || this.isDragging) return;
+    if (!this.isSnapping || this.isDragging) return;
+
+    if (this.map!.getZoom() < this.snapMinZoom) {
+      this.handleMapCursor("not-allowed");
+      return;
+    }
 
     const interactiveFeatures = this.map!.queryRenderedFeatures(event.point, {
       layers: [pointCircleLayerId, betweenPointsLineLayerId],
@@ -505,10 +513,17 @@ export default class MapboxPathControl implements IControl {
 
     let newPointCoordinates = event.lngLat.toArray();
 
-    if (this.isSnappingModeEnabled && this.snapLayers && this.snapLayers.length > 0) {
-      const snapFeatures = this.map!.queryRenderedFeatures(event.point, {
-        layers: this.snapLayers,
-      });
+    let snappedFeatureId: string | number | undefined;
+
+    if (this.isSnapping && this.snapLayers && this.snapLayers.length > 0) {
+      if (this.map!.getZoom() < this.snapMinZoom) {
+        return;
+      }
+
+      const snapFeatures = this.map!.queryRenderedFeatures(
+        this.getBBox(event.point, 10),
+        { layers: this.snapLayers }
+      );
 
       if (snapFeatures.length === 0) {
         return;
@@ -526,6 +541,7 @@ export default class MapboxPathControl implements IControl {
         );
         if (snappedPoint) {
           newPointCoordinates = snappedPoint.geometry.coordinates;
+          snappedFeatureId = snappedFeature.properties?.id ?? snappedFeature.id;
         }
       }
     }
@@ -564,10 +580,12 @@ export default class MapboxPathControl implements IControl {
         nearestLineString.properties!.isFollowingDirections,
         from.geometry!.coordinates,
         to.geometry!.coordinates,
-        nearestLineString.properties!.index
+        nearestLineString.properties!.index,
+        undefined,
+        snappedFeatureId
       );
 
-      this.movePointHandler(newPointCoordinates);
+      this.movePointHandler(newPointCoordinates, snappedFeatureId);
 
       this.syncIndex();
       this.updateSource();
@@ -585,7 +603,7 @@ export default class MapboxPathControl implements IControl {
         newPointCoordinates
       );
     } else {
-      this.createNewPointAndLine(newPointCoordinates);
+      this.createNewPointAndLine(newPointCoordinates, undefined, undefined, undefined, undefined, undefined, snappedFeatureId);
     }
   }
 
@@ -616,9 +634,10 @@ export default class MapboxPathControl implements IControl {
     );
 
     const isSnapAuthorized =
-      !this.isSnappingModeEnabled ||
-      (this.snapLayers &&
-        this.map!.queryRenderedFeatures(event.point, {
+      !this.isSnapping ||
+      (this.map!.getZoom() >= this.snapMinZoom &&
+        this.snapLayers &&
+        this.map!.queryRenderedFeatures(this.getBBox(event.point, 10), {
           layers: this.snapLayers,
         }).length > 0);
 
@@ -671,9 +690,10 @@ export default class MapboxPathControl implements IControl {
 
   private handleActionsPanelMenuLine(event: MapMouseEvent): void {
     const isSnapAuthorized =
-      !this.isSnappingModeEnabled ||
-      (this.snapLayers &&
-        this.map!.queryRenderedFeatures(event.point, {
+      !this.isSnapping ||
+      (this.map!.getZoom() >= this.snapMinZoom &&
+        this.snapLayers &&
+        this.map!.queryRenderedFeatures(this.getBBox(event.point, 10), {
           layers: this.snapLayers,
         }).length > 0);
 
@@ -745,7 +765,7 @@ export default class MapboxPathControl implements IControl {
     }
   }
 
-  private movePointHandler(coordinates: number[]): void {
+  private movePointHandler(coordinates: number[], snappedFeatureId?: string | number): void {
     let previousLine = this.linesBetweenReferencePoints[
       this.selectedReferencePointIndex! - 1
     ];
@@ -773,6 +793,12 @@ export default class MapboxPathControl implements IControl {
     this.referencePoints[
       this.selectedReferencePointIndex!
     ].geometry.coordinates = coordinates;
+
+    if (snappedFeatureId !== undefined) {
+      this.referencePoints[this.selectedReferencePointIndex!].properties!.snapFeatureId = snappedFeatureId;
+    } else {
+      delete this.referencePoints[this.selectedReferencePointIndex!].properties!.snapFeatureId;
+    }
 
     if (previousLine) {
       if (previousLine.properties!.isFollowingDirections) {
@@ -806,10 +832,16 @@ export default class MapboxPathControl implements IControl {
   private onMovePoint(event: MapMouseEvent): void {
     let eventCoordinates = event.lngLat.toArray();
 
-    if (this.isSnappingModeEnabled && this.snapLayers && this.snapLayers.length > 0) {
-      const snapFeatures = this.map!.queryRenderedFeatures(event.point, {
-        layers: this.snapLayers,
-      });
+    let snappedFeatureId: string | number | undefined;
+
+    if (this.isSnapping && this.snapLayers && this.snapLayers.length > 0) {
+      if (this.map!.getZoom() < this.snapMinZoom) {
+        return;
+      }
+      const snapFeatures = this.map!.queryRenderedFeatures(
+        this.getBBox(event.point, 10),
+        { layers: this.snapLayers }
+      );
 
       if (snapFeatures.length === 0) {
         return;
@@ -827,18 +859,28 @@ export default class MapboxPathControl implements IControl {
         );
         if (snappedPoint) {
           eventCoordinates = snappedPoint.geometry.coordinates;
+          snappedFeatureId = snappedFeature.properties?.id ?? snappedFeature.id;
         }
       }
     }
 
-    this.movePointHandler(eventCoordinates);
+    this.movePointHandler(eventCoordinates, snappedFeatureId);
     this.updateSource();
   }
 
   private onUpPoint(): void {
     this.isDragging = false;
     this.map!.off("mousemove", this.onMovePointFunction);
-    this.handleMapCursor(this.isSnappingModeEnabled ? "crosshair" : "grab");
+    
+    if (this.isSnapping) {
+      if (this.map!.getZoom() < this.snapMinZoom) {
+        this.handleMapCursor("not-allowed");
+      } else {
+        this.handleMapCursor("crosshair");
+      }
+    } else {
+      this.handleMapCursor("grab");
+    }
   }
 
   private createNewPointAndLine(
@@ -847,7 +889,8 @@ export default class MapboxPathControl implements IControl {
     previousLineCoordinates?: number[][],
     nextLineCoordinates?: number[][],
     currentLineIndex: number = this.linesBetweenReferencePoints.length,
-    waypoints?: Waypoints
+    waypoints?: Waypoints,
+    snapFeatureId?: string | number
   ): void {
     const referencePoint: Feature<Point> = {
       type: "Feature",
@@ -855,7 +898,10 @@ export default class MapboxPathControl implements IControl {
         type: "Point",
         coordinates: newPointCoordinates,
       },
-      properties: { index: this.referencePoints.length },
+      properties: { 
+        index: this.referencePoints.length,
+        ...(snapFeatureId !== undefined && { snapFeatureId })
+      },
     };
 
     this.referencePoints.splice(currentLineIndex + 1, 0, referencePoint);
