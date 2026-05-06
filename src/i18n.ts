@@ -2,7 +2,7 @@ type TranslationsKeys = {
   [key in string]: string;
 };
 
-type Params =
+export type Params =
   | {
       [key in string]: string;
     }
